@@ -1,0 +1,130 @@
+server:
+  port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      tracking-modes: cookie
+      timeout: 30m
+      cookie:
+        http-only: true
+        same-site: lax
+        secure: ${SESSION_COOKIE_SECURE:false}
+
+spring:
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:course}
+    password: ${RABBITMQ_PASSWORD:course-dev-only}
+    connection-timeout: 1s
+    publisher-confirm-type: correlated
+    publisher-returns: true
+    template:
+      mandatory: true
+      observation-enabled: true
+  application:
+    name: exchange-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER:http://localhost:8085/realms/course}
+          audiences: exchange-service
+      client:
+        provider:
+          keycloak:
+            token-uri: ${OIDC_TOKEN_URI:http://localhost:8085/realms/course/protocol/openid-connect/token}
+        registration:
+          rates:
+            provider: keycloak
+            client-id: ${SERVICE_CLIENT_ID:exchange-service-client}
+            client-secret: ${SERVICE_CLIENT_SECRET:exchange-service-secret}
+            authorization-grant-type: client_credentials
+  datasource:
+    url: ${EXCHANGE_DB_URL:jdbc:postgresql://127.0.0.1:5433/exchange}
+    username: ${DB_USER:course}
+    password: ${DB_PASSWORD:course-dev-only}
+    hikari:
+      maximum-pool-size: 10
+      connection-timeout: 1000
+  flyway:
+    enabled: true
+
+app:
+  outbox:
+    enabled: true
+    fixed-delay: 1000
+  resilience:
+    window-size: 10
+    minimum-calls: 5
+    failure-threshold: 50
+    open-wait: 10s
+    half-open-calls: 2
+    max-concurrent-calls: 4
+    limit-for-period: 100
+    limit-refresh-period: 1s
+  rates:
+    base-url: ${RATES_URL:http://localhost:8666}
+    connect-timeout: 200ms
+    read-timeout: 800ms
+    budget: 2600ms
+    reserve: 100ms
+    max-attempts: 2
+    initial-wait: 150ms
+    max-wait: 1s
+    jitter: 0.5
+
+management:
+  server:
+    port: ${MANAGEMENT_PORT:9080}
+    address: ${MANAGEMENT_ADDRESS:127.0.0.1}
+  metrics:
+    distribution:
+      percentiles-histogram:
+        http.server.requests: true
+      slo:
+        http.server.requests: 100ms,300ms,500ms,1s,2s
+      minimum-expected-value:
+        http.server.requests: 1ms
+      maximum-expected-value:
+        http.server.requests: 3s
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+        add-additional-paths: true
+      group:
+        readiness:
+          include: readinessState,db
+  observations:
+    enable:
+      spring.security: false
+  tracing:
+    propagation:
+      type: w3c
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:1.0}
+  opentelemetry:
+    resource-attributes:
+      deployment.environment.name: local
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+
+logging:
+  structured:
+    format:
+      file: ecs
+  file:
+    name: ${LOG_DIR:../runtime-logs}/exchange-service.log
+  include-application-name: false
+  pattern:
+    correlation: "[${spring.application.name:},trace_id=%X{traceId:-},span_id=%X{spanId:-},request_id=%X{requestId:-}] "

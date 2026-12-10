@@ -1,0 +1,32 @@
+asyncapi: 3.0.0
+info:
+  title: Входящие события службы аудита
+  version: 1.0.0
+defaultContentType: application/json
+servers:
+  localRabbit:
+    host: localhost:5672
+    protocol: amqp
+channels:
+  audit:
+    address: currency.audit.v1
+    bindings:
+      amqp:
+        is: queue
+        queue:
+          name: currency.audit.v1
+          durable: true
+          exclusive: false
+          autoDelete: false
+          vhost: /
+        bindingVersion: 0.3.0
+    messages:
+      created:
+        $ref: './asyncapi.yaml#/components/messages/ExchangeCompleted'
+operations:
+  receiveExchangeCompleted:
+    action: receive
+    channel:
+      $ref: '#/channels/audit'
+    messages:
+      - $ref: '#/channels/audit/messages/created'

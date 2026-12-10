@@ -1,0 +1,5 @@
+# Отдельный опыт: два допуска за 30 секунд, без ожидания очереди.
+app:
+  resilience:
+    limit-for-period: 2
+    limit-refresh-period: 30s

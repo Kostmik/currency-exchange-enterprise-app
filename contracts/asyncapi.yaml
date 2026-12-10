@@ -1,0 +1,97 @@
+asyncapi: 3.0.0
+info:
+  title: События обмена валют
+  version: 1.0.0
+  description: API издателя exchange-service. eventId сохраняется при повторной публикации.
+defaultContentType: application/json
+servers:
+  localRabbit:
+    host: localhost:5672
+    protocol: amqp
+channels:
+  exchangeCompleted:
+    address: exchange.completed.v1
+    servers:
+      - $ref: '#/servers/localRabbit'
+    bindings:
+      amqp:
+        is: routingKey
+        exchange:
+          name: currency.domain.v1
+          type: topic
+          durable: true
+          autoDelete: false
+          vhost: /
+        bindingVersion: 0.3.0
+    messages:
+      created:
+        $ref: '#/components/messages/ExchangeCompleted'
+operations:
+  publishExchangeCompleted:
+    action: send
+    channel:
+      $ref: '#/channels/exchangeCompleted'
+    messages:
+      - $ref: '#/channels/exchangeCompleted/messages/created'
+components:
+  messages:
+    ExchangeCompleted:
+      name: exchange.completed.v1
+      contentType: application/json
+      correlationId:
+        location: $message.payload#/requestId
+      payload:
+        $ref: '#/components/schemas/ExchangeCompletedEnvelope'
+  schemas:
+    ExchangeCompletedEnvelope:
+      type: object
+      additionalProperties: true
+      required: [eventId, eventType, eventVersion, occurredAt, subject, requestId, data]
+      properties:
+        eventId:
+          type: string
+          format: uuid
+        eventType:
+          type: string
+          const: exchange.completed.v1
+        eventVersion:
+          type: string
+          const: '1.0'
+        occurredAt:
+          type: string
+          format: date-time
+        subject:
+          type: string
+          maxLength: 240
+          pattern: '^exchange/[0-9a-f-]{36}$'
+        requestId:
+          type: string
+          format: uuid
+        traceparent:
+          type: [string, 'null']
+          description: Исходный контекст HTTP-операции. Публикация имеет собственную трассу.
+        data:
+          type: object
+          additionalProperties: true
+          required: [exchangeId, fromCurrency, toCurrency, amount, rate, exchangedAmount]
+          properties:
+            exchangeId:
+              type: string
+              format: uuid
+            fromCurrency:
+              type: string
+              pattern: '^[A-Z]{3}$'
+            toCurrency:
+              type: string
+              pattern: '^[A-Z]{3}$'
+            amount:
+              type: string
+              description: Положительная исходная сумма.
+              pattern: '^[0-9]{1,12}(\.[0-9]{1,2})?$'
+            rate:
+              type: string
+              description: Положительный курс конвертации.
+              pattern: '^[0-9]{1,8}(\.[0-9]{1,12})?$'
+            exchangedAmount:
+              type: string
+              pattern: '^[0-9]{1,20}(\.[0-9]{1,2})?$'

@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Обмен валюты</title>
+  <style>body{max-width:900px;margin:2rem auto;padding:0 1rem;font-family:system-ui;color:#17212d}button,input,select{padding:.65rem;margin:.3rem}pre{padding:1rem;background:#17212d;color:white;white-space:pre-wrap}.row{margin:.6rem 0}</style>
+</head>
+<body>
+<h1>Обмен валюты</h1>
+<p id="session-status" aria-live="polite">Войдите через Keycloak.</p>
+<a id="login-link" href="/oauth2/authorization/keycloak">Войти</a>
+<div class="row"><label>Валюта <select id="currency"><option>USD</option><option>EUR</option><option>RUB</option><option>GBP</option></select></label>
+<button id="quote">Получить курс к USD</button></div>
+<div class="row"><label>Из <select id="from"><option>USD</option><option>EUR</option><option>RUB</option><option>GBP</option></select></label>
+<label>В <select id="to"><option>EUR</option><option>USD</option><option>RUB</option><option>GBP</option></select></label>
+<label>Сумма <input id="amount" type="number" min="0.01" step="0.01" value="100"></label><button id="exchange">Обменять</button></div>
+<pre id="output">После входа запросите курс или создайте операцию обмена.</pre>
+<script>
+const sessionStatus = document.getElementById('session-status');
+const loginLink = document.getElementById('login-link');
+const signedOutMessage = sessionStatus.textContent;
+
+async function refreshSession() {
+  let name = '';
+  try {
+    const response = await fetch('/bff/me', {
+      credentials: 'same-origin',
+      headers: { Accept: 'application/json' },
+      redirect: 'manual',
+      cache: 'no-store'
+    });
+    if (response.ok) {
+      const session = await response.json();
+      if (typeof session.name === 'string') name = session.name.trim();
+    }
+  } catch {
+    // Keep the sign-in link available when the session cannot be read.
+  }
+  sessionStatus.textContent = name ? 'Вы вошли как ' + name : signedOutMessage;
+  loginLink.hidden = Boolean(name);
+}
+
+window.addEventListener('pageshow', refreshSession);
+
+const output=document.getElementById('output');
+const keyReuseWindowMs = 5000;
+const recentExchanges = new Map();
+let pendingKey=null;let pendingPayload=null;
+document.getElementById('quote').addEventListener('click',async()=>{const code=document.getElementById('currency').value;const r=await fetch('/api/rates/'+code,{credentials:'same-origin'});output.textContent=r.status+'\n'+await r.text()});
+const exchangeButton = document.getElementById('exchange');
+exchangeButton.addEventListener('click', async () => {
+  const amount = document.getElementById('amount');
+  if (!amount.reportValidity() || !amount.value) return;
+  const payload = JSON.stringify({
+    fromCurrency: document.getElementById('from').value,
+    toCurrency: document.getElementById('to').value,
+    amount: Number(amount.value)
+  });
+  const now = performance.now();
+  for (const [recentPayload, exchange] of recentExchanges) {
+    if (exchange.expiresAt <= now) recentExchanges.delete(recentPayload);
+  }
+  const recent = recentExchanges.get(payload);
+  if (!recent && payload !== pendingPayload) {
+    pendingPayload = payload;
+    pendingKey = crypto.randomUUID();
+  }
+  const key = recent ? recent.key : pendingKey;
+  exchangeButton.disabled = true;
+  try {
+    const tokenResponse = await fetch('/bff/csrf', {credentials: 'same-origin'});
+    if (!tokenResponse.ok) throw new Error('Не удалось получить токен. Проверьте вход в систему.');
+    const csrf = await tokenResponse.json();
+    const response = await fetch('/api/exchanges', {
+      method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'Idempotency-Key': key, [csrf.headerName]: csrf.token},
+      body: payload
+    });
+    const body = await response.text();
+    const displayBody = response.ok ? body.replace(/,\s*("createdAt"\s*:)/, ',\n$1') : body;
+    output.textContent = 'Ключ операции: ' + key + '\nHTTP ' + response.status + '\n' + displayBody;
+    if (response.status === 200 || response.status === 201) {
+      if (!recent) {
+        recentExchanges.set(payload, {key, expiresAt: performance.now() + keyReuseWindowMs});
+        pendingKey = null;
+        pendingPayload = null;
+      }
+    } else if (response.status >= 500 || response.status === 409) {
+      output.textContent += recent
+        ? '\nНе удалось получить сохранённый результат.'
+        : '\nПовтор без изменения параметров использует тот же ключ.';
+    }
+  } catch (error) {
+    output.textContent = 'Не получен ответ.' +
+      (recent ? '' : ' Повтор без изменения параметров использует тот же ключ.') + '\n' + error.message;
+  } finally {
+    exchangeButton.disabled = false;
+  }
+});
+</script>
+</body>
+</html>
