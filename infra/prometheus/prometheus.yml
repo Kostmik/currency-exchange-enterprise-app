@@ -15,19 +15,19 @@ scrape_configs:
     metrics_path: /actuator/prometheus
     scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
     static_configs:
-      - targets: ["host.docker.internal:9088"]
+      - targets: ["gateway-service:9088"]
   - job_name: exchange-service
     metrics_path: /actuator/prometheus
     scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
     static_configs:
-      - targets: ["host.docker.internal:9080"]
+      - targets: ["exchange-service:9080"]
   - job_name: rates-service
     metrics_path: /actuator/prometheus
     scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
     static_configs:
-      - targets: ["host.docker.internal:9083"]
+      - targets: ["rates-service:9083"]
   - job_name: audit-service
     metrics_path: /actuator/prometheus
     scrape_protocols: [OpenMetricsText1.0.0, PrometheusText0.0.4]
     static_configs:
-      - targets: ["host.docker.internal:9081"]
+      - targets: ["audit-service:9081"]

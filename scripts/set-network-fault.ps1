@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $uri = "$ProxyApi/proxies/rates"
 $proxy = Invoke-RestMethod $uri -UserAgent 'currency-exchange-lab08'
-if ($proxy.upstream -ne 'host.docker.internal:8083' -or $proxy.listen -notin @('0.0.0.0:8666','[::]:8666')) {
+if ($proxy.upstream -ne 'rates-service:8083' -or $proxy.listen -notin @('0.0.0.0:8666','[::]:8666')) {
     throw 'Параметры proxy отличаются от учебного стенда; изменение отменено.'
 }
 $toxicName = 'currency-exchange-lab08-latency'

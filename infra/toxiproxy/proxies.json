@@ -2,7 +2,7 @@
   {
     "name": "rates",
     "listen": "0.0.0.0:8666",
-    "upstream": "host.docker.internal:8083",
+    "upstream": "rates-service:8083",
     "enabled": true
   }
 ]

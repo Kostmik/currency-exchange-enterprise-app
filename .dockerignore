@@ -1,0 +1,8 @@
+**/target
+.git
+.idea
+.env
+runtime-logs
+*.tar
+*.zip
+offline

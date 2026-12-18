@@ -4,4 +4,7 @@ target/
 *.iml
 .env
 runtime-logs/
+offline/
+*.tar
+*.zip
 

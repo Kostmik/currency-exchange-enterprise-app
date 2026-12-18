@@ -1,0 +1,16 @@
+name: exchange-ci
+services:
+  jenkins:
+    image: exam/jenkins:local
+    build: ./ci
+    user: "0:0"
+    ports:
+      - "127.0.0.1:8090:8080"
+    environment:
+      JAVA_OPTS: -Djenkins.install.runSetupWizard=false -Xmx512m -XX:ActiveProcessorCount=2
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/project:ro
+volumes:
+  jenkins-home:

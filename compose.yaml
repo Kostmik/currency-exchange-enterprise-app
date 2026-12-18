@@ -1,7 +1,107 @@
 name: currency-exchange-lab08
 
+x-env: &env
+  MANAGEMENT_ADDRESS: 0.0.0.0
+  RABBITMQ_HOST: rabbitmq
+  LOG_DIR: /logs
+  JAVA_TOOL_OPTIONS: "-Xmx320m -XX:ActiveProcessorCount=2"
+  OTEL_TRACES_ENDPOINT: http://otel-collector:4318/v1/traces
+  SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWKSETURI: http://keycloak:8080/realms/course/protocol/openid-connect/certs
+x-build: &build
+  context: .
+  args:
+    MAVEN_BASE: ${MAVEN_BASE:-maven:3.9-eclipse-temurin-21}
+    MAVEN_FLAGS: ${MAVEN_FLAGS:-}
+x-app: &app
+  volumes:
+    - ${PROJECT_DIR:-.}/runtime-logs:/logs
+  healthcheck:
+    test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/$$SERVER_PORT && echo -e 'GET /readyz HTTP/1.0\\r\\nHost: localhost\\r\\n\\r' >&3 && read -r proto status rest <&3 && [[ $$status == 200 ]]"]
+    interval: 5s
+    timeout: 4s
+    retries: 24
+    start_period: 45s
+
 services:
+  gateway-service:
+    <<: *app
+    image: exam/gateway-service:local
+    build:
+      <<: *build
+      target: gateway-service
+    environment:
+      <<: *env
+      SERVER_PORT: "8088"
+      SPRING_PROFILES_ACTIVE: docker
+      REDIS_HOST: redis
+      EXCHANGE_URL: http://exchange-service:8080
+      OIDC_INTERNAL_REALM: http://keycloak:8080/realms/course
+    ports:
+      - "127.0.0.1:8088:8088"
+      - "127.0.0.1:9088:9088"
+    depends_on:
+      redis: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      exchange-service: {condition: service_healthy}
+
+  exchange-service:
+    <<: *app
+    image: exam/exchange-service:local
+    build:
+      <<: *build
+      target: exchange-service
+    environment:
+      <<: *env
+      SERVER_PORT: "8080"
+      EXCHANGE_DB_URL: jdbc:postgresql://postgres:5432/exchange
+      DB_USER: ${DB_USER:-course}
+      DB_PASSWORD: ${DB_PASSWORD:-course-dev-only}
+      OIDC_TOKEN_URI: http://keycloak:8080/realms/course/protocol/openid-connect/token
+      RATES_URL: http://toxiproxy:8666
+    ports:
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:9080:9080"
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+      audit-service: {condition: service_healthy}
+      rates-service: {condition: service_healthy}
+      toxiproxy: {condition: service_started}
+
+  rates-service:
+    <<: *app
+    image: exam/rates-service:local
+    build:
+      <<: *build
+      target: rates-service
+    environment:
+      <<: *env
+      SERVER_PORT: "8083"
+    ports:
+      - "127.0.0.1:8083:8083"
+      - "127.0.0.1:9083:9083"
+    depends_on:
+      keycloak: {condition: service_healthy}
+
+  audit-service:
+    <<: *app
+    image: exam/audit-service:local
+    build:
+      <<: *build
+      target: audit-service
+    environment:
+      <<: *env
+      SERVER_PORT: "8081"
+      AUDIT_DB_URL: jdbc:postgresql://audit-postgres:5432/audit
+    ports:
+      - "127.0.0.1:8081:8081"
+      - "127.0.0.1:9081:9081"
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      audit-postgres: {condition: service_healthy}
+
   rabbitmq:
+    hostname: rabbitmq
     image: rabbitmq:4.3.6-management-alpine
     environment:
       RABBITMQ_DEFAULT_USER: course
@@ -40,7 +140,7 @@ services:
       - "127.0.0.1:8474:8474"
       - "127.0.0.1:8666:8666"
     volumes:
-      - ./infra/toxiproxy/proxies.json:/etc/toxiproxy/proxies.json:ro
+      - ${PROJECT_DIR:-.}/infra/toxiproxy/proxies.json:/etc/toxiproxy/proxies.json:ro
 
   postgres:
     image: postgres:17.6-alpine
@@ -59,6 +159,12 @@ services:
       retries: 20
 
   keycloak:
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/8080 && echo -e 'GET /realms/course HTTP/1.0\\r\\nHost: localhost\\r\\n\\r' >&3 && read -r proto status rest <&3 && [[ $$status == 200 ]]"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
     image: quay.io/keycloak/keycloak:26.3.2
     command: ["start-dev", "--import-realm", "--health-enabled=true"]
     environment:
@@ -68,7 +174,7 @@ services:
     ports:
       - "127.0.0.1:8085:8080"
     volumes:
-      - ./infra/keycloak/course-realm.json:/opt/keycloak/data/import/course-realm.json:ro
+      - ${PROJECT_DIR:-.}/infra/keycloak/course-realm.json:/opt/keycloak/data/import/course-realm.json:ro
       - keycloak-data:/opt/keycloak/data
 
   redis:
@@ -87,7 +193,7 @@ services:
     image: otel/opentelemetry-collector-contrib:0.132.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes:
-      - ./infra/otel/otel-collector.yaml:/etc/otelcol/config.yaml:ro
+      - ${PROJECT_DIR:-.}/infra/otel/otel-collector.yaml:/etc/otelcol/config.yaml:ro
     ports:
       - "127.0.0.1:4318:4318"
     depends_on:
@@ -97,7 +203,7 @@ services:
     image: grafana/tempo:2.8.2
     command: ["-config.file=/etc/tempo.yaml"]
     volumes:
-      - ./infra/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - ${PROJECT_DIR:-.}/infra/tempo/tempo.yaml:/etc/tempo.yaml:ro
       - tempo-data:/var/tempo
     ports:
       - "127.0.0.1:3200:3200"
@@ -105,13 +211,14 @@ services:
   grafana:
     image: grafana/grafana:12.1.0
     environment:
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/exam.json
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: admin-dev-only
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
-      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - ${PROJECT_DIR:-.}/infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ${PROJECT_DIR:-.}/infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
       - grafana-data:/var/lib/grafana
     depends_on:
       - tempo
@@ -126,7 +233,7 @@ services:
     ports:
       - "127.0.0.1:9090:9090"
     volumes:
-      - ./infra/prometheus:/etc/prometheus:ro
+      - ${PROJECT_DIR:-.}/infra/prometheus:/etc/prometheus:ro
       - prometheus-data:/prometheus
     depends_on:
       - alertmanager
@@ -137,7 +244,7 @@ services:
     ports:
       - "127.0.0.1:9093:9093"
     volumes:
-      - ./infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ${PROJECT_DIR:-.}/infra/alertmanager/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager-data:/alertmanager
 
   loki:
@@ -146,15 +253,15 @@ services:
     ports:
       - "127.0.0.1:3100:3100"
     volumes:
-      - ./infra/loki/loki.yaml:/etc/loki/config.yaml:ro
+      - ${PROJECT_DIR:-.}/infra/loki/loki.yaml:/etc/loki/config.yaml:ro
       - loki-data:/loki
 
   alloy:
     image: grafana/alloy:v1.10.2
     command: ["run", "--storage.path=/var/lib/alloy", "/etc/alloy/config.alloy"]
     volumes:
-      - ./infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
-      - ./runtime-logs:/var/log/course:ro
+      - ${PROJECT_DIR:-.}/infra/alloy/config.alloy:/etc/alloy/config.alloy:ro
+      - ${PROJECT_DIR:-.}/runtime-logs:/var/log/course:ro
       - alloy-data:/var/lib/alloy
     depends_on:
       - loki

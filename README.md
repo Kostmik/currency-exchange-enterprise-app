@@ -14,26 +14,52 @@
 - `audit-service` получает события завершённых обменов и хранит свой журнал в отдельной БД.
 - PostgreSQL хранит операции и результат идемпотентного запроса. Для учебного стенда курсы фиксированы и не являются финансовым предложением.
 
-## Запуск
+## Запуск на зачёте
 
-Из корня проекта:
+Нужен Docker Desktop с Linux-контейнерами и Compose v2. Скопируйте проект на локальный диск, например в C:\exchange. Запустите Docker Desktop и дождитесь готовности движка. На занятие берите копию исходников и заранее подготовленный архив образов. Установленные на компьютере Java, Maven и Jenkins не требуются.
 
-```powershell
-docker compose up -d
-docker compose ps
-.\mvnw.cmd clean '-DskipTests' install
-Invoke-RestMethod http://localhost:8085/realms/course/.well-known/openid-configuration | Select-Object issuer
-Invoke-RestMethod http://localhost:8474/proxies/rates -UserAgent 'currency-exchange-lab08'
-```
-
-В четырёх отдельных терминалах запустите сервисы:
+1. Откройте в корне проекта `start.cmd`. Он поднимает Jenkins и выводит локальный пароль администратора. Если окно закрыли, повторно получите пароль командой `docker compose -f compose.jenkins.yaml exec -T jenkins cat /var/jenkins_home/exam-password`.
+2. Откройте [Jenkins](http://localhost:8090/job/exchange/), войдите как `admin`, нажмите **Build Now**. В Console Output покажите стадии проверки конфигурации, сборки, запуска и проверки готовности. Дождитесь SUCCESS. При первом запуске с интернетом скачиваются образы и зависимости.
+3. Выполните `docker compose ps` и `docker stats --no-stream`. У четырёх приложений ожидается healthy. Откройте [обменник](http://localhost:8088), войдите как `editor` с паролем `editor`, запросите курс, обменяйте 100 USD на EUR. Повторите несколько раз с разными суммами.
+4. Откройте [Grafana](http://localhost:3000/d/exchange-exam) как `admin` с паролем `admin-dev-only`. Через 15–30 секунд покажите метрики и таблицу трасс. Для отдельных запросов в Explore выберите Tempo, режим TraceQL, запрос `{ resource.service.name = "gateway-service" }`. Откройте свежий Trace ID и сравните длительности серверных и клиентских спанов. При отсутствии трафика p95 может быть пустым.
+5. Измените текст внутри `<h1>` в `gateway-service/src/main/resources/static/index.html`. Сохраните, нажмите Build Now и после SUCCESS обновите страницу через Ctrl+F5. Перезапуск одного экземпляра может дать короткую паузу. Данные хранятся в именованных томах. До и после покажите одну и ту же операцию:
 
 ```powershell
-.\mvnw.cmd -pl rates-service spring-boot:run
-.\mvnw.cmd -pl exchange-service spring-boot:run
-.\mvnw.cmd -pl gateway-service spring-boot:run
-.\mvnw.cmd -pl audit-service spring-boot:run
+docker compose exec -T postgres psql -U course -d exchange -c "SELECT id, amount, created_at FROM exchange_operations ORDER BY created_at DESC LIMIT 5"
 ```
+
+### Что рассказать
+
+Браузер обращается к шлюзу на 8088. Keycloak выполняет вход, а шлюз хранит сессии в Redis и передаёт токен обменнику. Внешний адрес издателя остаётся localhost на порту 8085. Внутри сети Docker шлюз получает токены и открытые ключи у keycloak на порту 8080. Обменник берёт курс через Toxiproxy и записывает операцию в PostgreSQL. Outbox доставляет событие через RabbitMQ в аудит, у которого отдельная БД. Prometheus опрашивает служебные порты, Collector отправляет трассы в Tempo, Alloy читает файлы логов для Loki.
+
+В Dockerfile Maven собирает общий модуль событий и четыре приложения. Каждый конечный образ содержит JRE и один JAR. Jenkins читает локальную папку /project и вызывает Compose через Docker socket. Поэтому изменения исходников доступны без GitHub. Jenkinsfile перечитывается при запуске Jenkins. При изменении самого Jenkinsfile выполните `docker compose -f compose.jenkins.yaml restart jenkins`. Доступ к сокету даёт Jenkins управление Docker хоста. Используйте доверенный проект на локальном учебном компьютере.
+
+### Флешка для работы без сети
+
+На компьютере с интернетом из корня исходников выполните в PowerShell:
+
+```powershell
+.\scripts\prepare-usb.ps1
+```
+
+Дождитесь Ready. Скрипт готовит Jenkins с плагинами, образы приложений, инфраструктуру, JRE и образ Maven с зависимостями. Скопируйте исходники вместе с `offline/images.tar` на носитель exFAT или NTFS. Не переносите старые .env, .git, runtime-logs, .idea и target. Архив не содержит данных томов. Используйте ту же архитектуру процессора и стандартный Docker Desktop builder. До зачёта проверьте запуск с отключённой сетью на чистой машине.
+
+В аудитории распакуйте исходники, положите рядом с compose.yaml папку offline с images.tar и запустите start.cmd. Он загрузит образы и создаст локальный .env с MAVEN_BASE=exam/maven:offline и MAVEN_FLAGS=-o. Изменение текста или кода возможно с имеющимися зависимостями. Для новых библиотек подготовьте архив повторно.
+
+### Резервный запуск и диагностика
+
+Без Jenkins запустите весь стенд из корня командой `docker compose up -d --build --wait --wait-timeout 360`. Если образы уже загружены, для быстрого показа без пересборки используйте `docker compose up -d --no-build --pull never --wait --wait-timeout 360`.
+
+| Симптом | Действия |
+| --- | --- |
+| Ошибка YAML или переменной | `docker compose config --quiet`, затем `docker compose config --services`. Проверьте отступы и .env. |
+| Контейнер не готов | `docker compose ps -a`, затем `docker compose logs --tail 60 exchange-service`. Проверьте адрес, порт и путь /readyz. |
+| База недоступна | Из приложения адрес postgres:5432, с компьютера 127.0.0.1:5433. При конфликте меняйте только левый порт публикации. |
+| Панель пустая | Проверьте [targets](http://localhost:9090/targets), затем запрос и диапазон времени панели. Для трасс проверьте `docker compose logs --tail 40 otel-collector tempo`. |
+| Ошибка сборки | Откройте Console Output и найдите первую ошибку. Проверьте build.context, COPY, наличие образов и свободное место. Стадия сборки заканчивается до замены работающих контейнеров. |
+| Сломано обновление | Верните последнюю рабочую версию исходников и снова запустите Build Now. Автоматического отката схемы БД нет. |
+
+После правок Compose примените `docker compose up -d --build`. Остановка с сохранением данных — `docker compose down`, затем `docker compose -f compose.jenkins.yaml down`. Не добавляйте флаг -v, он удаляет тома.
 
 ## Адреса
 
