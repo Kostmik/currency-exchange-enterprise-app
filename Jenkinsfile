@@ -1,6 +1,5 @@
 node {
     timeout(time: 60, unit: 'MINUTES') {
-        // Docker daemon resolves bind mounts on the host, not in Jenkins.
         def root = sh(returnStdout: true, script: '''
             docker inspect -f '{{range .Mounts}}{{if eq .Destination "/project"}}{{.Source}}{{end}}{{end}}' "$HOSTNAME"
         ''').trim()

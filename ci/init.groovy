@@ -23,3 +23,7 @@ server.save()
 def job = server.getItem('exchange') ?: server.createProject(WorkflowJob, 'exchange')
 job.definition = new CpsFlowDefinition(new File('/project/Jenkinsfile').getText('UTF-8'), true)
 job.save()
+
+if (!job.isBuilding() && !job.isInQueue()) {
+    job.scheduleBuild2(10)
+}
